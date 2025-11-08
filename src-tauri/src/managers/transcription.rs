@@ -12,7 +12,8 @@ use tauri::{AppHandle, Emitter};
 use transcribe_rs::{
     engines::{
         parakeet::{
-            ParakeetEngine, ParakeetInferenceParams, ParakeetModelParams, TimestampGranularity,
+            ExecutionProvider, ParakeetEngine, ParakeetInferenceParams, ParakeetModelParams,
+            TimestampGranularity,
         },
         whisper::{WhisperEngine, WhisperInferenceParams},
     },
@@ -227,8 +228,35 @@ impl TranscriptionManager {
             }
             EngineType::Parakeet => {
                 let mut engine = ParakeetEngine::new();
+
+                // Configure model params with GPU support
+                let mut params = ParakeetModelParams::int8();
+
+                // Check if we should use GPU (can be controlled via environment variable)
+                if std::env::var("HANDY_USE_GPU").unwrap_or_else(|_| "auto".to_string()) != "false" {
+                    // Try to use CUDA if available on Linux/Windows
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        params = params.with_execution_provider(
+                            transcribe_rs::engines::parakeet::ExecutionProvider::Cuda
+                        );
+                        debug!("Attempting to use CUDA execution provider for Parakeet model");
+                    }
+
+                    // Use Metal on macOS
+                    #[cfg(target_os = "macos")]
+                    {
+                        params = params.with_execution_provider(
+                            transcribe_rs::engines::parakeet::ExecutionProvider::Metal
+                        );
+                        debug!("Using Metal execution provider for Parakeet model");
+                    }
+                } else {
+                    debug!("GPU disabled via HANDY_USE_GPU=false, using CPU");
+                }
+
                 engine
-                    .load_model_with_params(&model_path, ParakeetModelParams::int8())
+                    .load_model_with_params(&model_path, params)
                     .map_err(|e| {
                         let error_msg =
                             format!("Failed to load parakeet model {}: {}", model_id, e);
